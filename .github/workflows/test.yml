@@ -10,25 +10,63 @@ on:
 jobs:
   test-api:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      # barnacle reads job timing and cache signals from the Actions API.
+      actions: read
+      # barnacle authenticates its upload to the Barnacle API with OIDC.
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
+        id: setup-go
         with:
           go-version-file: 'go.mod'
+      # gotestsum writes the JUnit XML report barnacle reads.
       - name: Run Go tests
-        run: go test -v -count=1 .
+        run: go run gotest.tools/gotestsum@v1.13.0 --junitfile junit.xml --format standard-verbose -- -count=1 -coverprofile=coverage.out .
+      - name: Convert coverage to Cobertura XML
+        run: go run github.com/boumenot/gocover-cobertura@v1.6.0 < coverage.out > coverage.xml
+      # Runs on push too: the API's baselines come from default-branch runs.
+      - name: Audit CI run with barnacle
+        if: always()
+        uses: rusty-crab-labs/barnacle@v0
+        with:
+          flag: go
+          ingest: true
+          junit: junit.xml
+          coverage: coverage.xml
+          cache-hit: ${{ steps.setup-go.outputs.cache-hit }}
 
   test-ui:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      # barnacle reads job timing and cache signals from the Actions API.
+      actions: read
+      # barnacle authenticates its upload to the Barnacle API with OIDC.
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
+        id: setup-node
         with:
           node-version: 22.x
           cache: 'npm'
       - name: Install dependencies
         run: npm ci
       - name: Run UI tests
-        run: npm test
+        run: npm test -- --reporter=default --reporter=junit --outputFile.junit=junit.xml
       - name: Build UI
         run: npm run build
+      # Runs on push too: the API's baselines come from default-branch runs.
+      - name: Audit CI run with barnacle
+        if: always()
+        uses: rusty-crab-labs/barnacle@v0
+        with:
+          flag: ui
+          ingest: true
+          junit: junit.xml
+          cache-hit: ${{ steps.setup-node.outputs.cache-hit }}
